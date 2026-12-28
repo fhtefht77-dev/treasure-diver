@@ -1,0 +1,64 @@
+name: Build APK
+on: [workflow_dispatch, push]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: {distribution: temurin, java-version: 17}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.7'}
+      - name: Make project
+        run: |
+          A=app/src/main; mkdir -p $A/assets $A/java/com/diver/game $A/res/mipmap-xxxhdpi
+          cp icon.png $A/res/mipmap-xxxhdpi/icon.png
+          python3 - <<'PY'
+          import re,urllib.request
+          h=open('index.html',encoding='utf8').read()
+          def get(u): return urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'})).read().decode()
+          h=re.sub(r'<script src="(https://[^"]+)"></script>',lambda m:'<script>'+get(m[1])+'</script>',h)
+          h=re.sub(r'<link href="https://fonts[^>]+>','',h)
+          open('app/src/main/assets/index.html','w',encoding='utf8').write(h)
+          PY
+          cat > settings.gradle <<'G'
+          pluginManagement{repositories{google();mavenCentral();gradlePluginPortal()}}
+          dependencyResolutionManagement{repositories{google();mavenCentral()}}
+          include ':app'
+          G
+          cat > app/build.gradle <<'G'
+          plugins{id 'com.android.application' version '8.5.2'}
+          android{namespace 'com.diver.game'
+            compileSdk 34
+            defaultConfig{applicationId 'com.diver.game'
+              minSdk 24
+              targetSdk 34
+              versionCode 1
+              versionName '1.0'}}
+          G
+          cat > $A/AndroidManifest.xml <<'X'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <application android:label="غطّاس الكنوز" android:icon="@mipmap/icon" android:hardwareAccelerated="true">
+          <activity android:name=".Main" android:exported="true" android:screenOrientation="sensorLandscape"
+           android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+           android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+          <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+          </activity></application></manifest>
+          X
+          cat > $A/java/com/diver/game/Main.java <<'J'
+          package com.diver.game;
+          import android.app.Activity;import android.os.Bundle;import android.webkit.*;import android.view.*;
+          public class Main extends Activity{
+            WebView w;
+            protected void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              w=new WebView(this);WebSettings s=w.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setMediaPlaybackRequiresUserGesture(false);
+              w.setWebChromeClient(new WebChromeClient());setContentView(w);w.loadUrl("file:///android_asset/index.html");}
+            public void onWindowFocusChanged(boolean f){super.onWindowFocusChanged(f);if(f)getWindow().getDecorView().setSystemUiVisibility(5894);}
+            protected void onPause(){super.onPause();w.onPause();}
+            protected void onResume(){super.onResume();w.onResume();}
+            public void onBackPressed(){moveTaskToBack(true);}
+          }
+          J
+      - run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with: {name: treasure-diver-apk, path: app/build/outputs/apk/debug/app-debug.apk}
